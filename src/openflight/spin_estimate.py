@@ -61,7 +61,7 @@ def calculated_spin_rpm(
     """
     if ball_speed_mph is None or launch_angle_deg is None:
         return None
-    if ball_speed_mph <= 0:
+    if not math.isfinite(ball_speed_mph) or ball_speed_mph <= 0:
         return None
     if not MIN_LAUNCH_ANGLE_DEG <= launch_angle_deg <= MAX_LAUNCH_ANGLE_DEG:
         return None
