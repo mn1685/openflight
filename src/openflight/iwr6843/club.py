@@ -919,7 +919,9 @@ def estimate_club_path(
 
 def _confidence(result: ClubPathResult) -> float:
     """Confidence from fit residual and evidence count, never a constant."""
-    residual = result.fit_residual_deg or CLUB_MAX_AZIMUTH_FIT_RESIDUAL_DEG
+    residual = result.fit_residual_deg
+    if residual is None:
+        residual = CLUB_MAX_AZIMUTH_FIT_RESIDUAL_DEG
     residual_score = max(0.0, 1.0 - residual / CLUB_MAX_AZIMUTH_FIT_RESIDUAL_DEG)
     evidence_score = min(1.0, result.n_snapshots / (2.0 * CLUB_MIN_SNAPSHOTS))
     return round(0.2 + 0.7 * residual_score * evidence_score, 3)

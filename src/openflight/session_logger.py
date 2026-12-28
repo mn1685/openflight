@@ -170,6 +170,7 @@ class SessionLogger:
             app_version=__version__,
         )
 
+        self._session_uuid = metadata.session_uuid
         self._write_entry("session_start", asdict(metadata))
 
         print(f"[SESSION] Started logging: {self._session_path}")
@@ -284,6 +285,8 @@ class SessionLogger:
         if not self._session_file:
             return
 
+        if data.get("shot_number") is not None and getattr(self, "_session_uuid", None):
+            data = {**data, "capture_id": f"{self._session_uuid}/{data['shot_number']}"}
         line = json.dumps({"ts": datetime.now().isoformat(), "type": entry_type, **data}) + "\n"
 
         with self._write_lock:

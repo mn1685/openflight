@@ -154,6 +154,7 @@ class ChainedDelivery:
     impact_vs_trigger_ms: float | None = None
     scene_p995: float | None = None
     head_thickness_px: float | None = None
+    trace: dict | None = None
     path_window_count: int = 0
     path_window_mad_deg: float | None = None
     path_confidence_tier: str = "withheld"
@@ -878,6 +879,75 @@ def _normalize_flicker_by_row(stack: np.ndarray) -> np.ndarray:
     return np.clip(np.rint(scaled), 0, 255).astype(np.uint8)
 
 
+def impact_trace(pairs, times_ms, ops_mph):
+    """Fit contact-centered motion from overlapping image displacements.
+
+    Each interval constrains the mean velocity of a quadratic at its midpoint.
+    Report positions only at supported frame times, relative to estimated contact.
+    The IWR depth track is extrapolated beyond impact, so cap that section's score.
+    """
+    rows = []
+    for (first, last), pair in pairs.items():
+        start, end = times_ms[first], times_ms[last]
+        if not (
+            -25 <= start < end <= 6
+            and pair.n_features >= 3
+            and CHAINED_SPEED_RATIO_RANGE[0] <= pair.speed_ratio_ops <= CHAINED_SPEED_RATIO_RANGE[1]
+            and pair.velocity_mad_mph <= CHAINED_VELOCITY_MAD_MAX_MPH
+            and _bounded_angles(pair.path_deg, pair.attack_angle_deg)
+        ):
+            continue
+        path, attack = map(math.radians, (pair.path_deg, pair.attack_angle_deg))
+        velocity = (
+            ops_mph
+            * 0.44704
+            * pair.speed_ratio_ops
+            * np.array(
+                [
+                    math.cos(attack) * math.cos(path),
+                    math.cos(attack) * math.sin(path),
+                    math.sin(attack),
+                ]
+            )
+        )
+        rows.append((start, end, velocity, pair.velocity_mad_mph))
+    if len(rows) < 3 or not any(a < 0 < b for a, b, *_ in rows):
+        return None
+    mids = np.array([(a + b) / 2 for a, b, *_ in rows])
+    if np.ptp(mids) < 1 or not math.isfinite(ops_mph) or ops_mph <= 0:
+        return None
+    velocities = np.stack([row[2] for row in rows])
+    design = np.column_stack((np.ones_like(mids), mids))
+    weights = 1 / (1 + np.array([row[3] for row in rows]) / 5)
+    velocity, acceleration = np.linalg.lstsq(
+        design * weights[:, None], velocities * weights[:, None], rcond=None
+    )[0]
+    residual = np.linalg.norm(velocities - velocity - mids[:, None] * acceleration, axis=1)
+    error = float(np.max(residual) / np.linalg.norm(velocity))
+    if not error <= 0.2 or velocity[0] <= 0:
+        return None
+    samples = []
+    for t in sorted({0.0, *(float(t) for row in rows for t in row[:2])}):
+        support = sum(a <= t <= b for a, b, *_ in rows)
+        if not support:
+            continue
+        # m/s equals mm/ms. These are evidence scores, not probabilities.
+        xyz = t * (velocity + 0.5 * t * acceleration)
+        if velocity[0] + t * acceleration[0] <= 0 or not np.isfinite(xyz).all():
+            return None
+        score = min(0.4 if t > 0 else 0.9, support / 3 * (1 - error / 0.2))
+        samples.append([round(t, 3), *xyz.round(2).tolist(), round(score, 2)])
+    path, attack = _velocity_angles(velocity[[1, 2, 0]])
+    if not _bounded_angles(path, attack):
+        return None
+    return {
+        "source": "OV9281 + IWR + OPS fit",
+        "samples": samples,
+        "path_deg": round(path, 2),
+        "attack_deg": round(attack, 2),
+    }
+
+
 def estimate_chained_delivery(
     frames: np.ndarray,
     host_timestamp_ns: np.ndarray,
@@ -895,7 +965,7 @@ def estimate_chained_delivery(
     if frames.ndim != 3 or len(frames) < 20:
         return ChainedDelivery(status="rejected_invalid_frames")
     timestamps_ns = np.asarray(host_timestamp_ns, dtype=np.int64)
-    if timestamps_ns.shape != (len(frames),):
+    if timestamps_ns.shape != (len(frames),) or np.any(np.diff(timestamps_ns) <= 0):
         return ChainedDelivery(status="rejected_invalid_timing")
 
     frames = normalize_flicker(frames)
@@ -1020,6 +1090,13 @@ def estimate_chained_delivery(
                 ),
             }
         )
+    if timing_plausible and range_evidence is not None and result.club_path_deg is not None:
+        times_ms = {
+            offset: (int(timestamps_ns[impact_idx + offset]) / 1e9 - contact_camera_s) * 1000
+            for pair in pair_estimates
+            for offset in pair
+        }
+        common["trace"] = impact_trace(pair_estimates, times_ms, ops_club_speed_mph)
     return ChainedDelivery(**{**vars(result), **common})
 
 

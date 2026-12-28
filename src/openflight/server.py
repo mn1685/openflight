@@ -52,6 +52,7 @@ from .ops243 import (
     SpeedReading,
     set_show_raw_readings,
 )
+from .outdoor import flight_report, impact_axis, radar_approach, read_site
 from .phone_catch_up import PhoneShotCache, normalize_last_event_id, select_catch_up
 from .phone_orientation import (
     PhoneOrientationMeasurement,
@@ -3108,6 +3109,8 @@ def _process_iwr6843_angle(shot: Shot) -> float | None:
             if candidate_attack is not None:
                 shot.experimental_attack_angle_deg = round(candidate_attack, 1)
             if accepted_path is not None:
+                if shot.iwr6843_club_range_evidence is not None and candidate_attack is not None:
+                    shot.club_trace = radar_approach(club_path, shot.iwr6843_club_range_evidence)
                 logger.info(
                     "[SERVER] Experimental IWR6843 club path: %.2f° (confidence %.2f, %d frames)",
                     accepted_path,
@@ -3243,6 +3246,8 @@ def _fuse_camera_club_delivery(
         shot.experimental_fused_attack_angle_deg = fused.attack_angle_deg
         shot.experimental_fused_club_path_deg = fused.club_path_deg
         shot.experimental_fused_status = fused.status
+        if getattr(fused, "trace", None) and shot.experimental_club_path_status == "accepted":
+            shot.club_trace = fused.trace
         shot.experimental_fused_attack_angle_confidence = fused.attack_confidence_tier
         shot.experimental_fused_club_path_confidence = fused.path_confidence_tier
         shot.experimental_camera_trace_deg = None
@@ -3819,10 +3824,21 @@ def _finalize_shot_detected(
     # back to the table estimator otherwise (either ballistics disabled or
     # angle missing → resolve_launch returns None). This is the only place
     # that writes carry_spin_adjusted for a live shot.
-    if shot.mode != "mock":
+    if shot.mode != "mock" or os.getenv("OPENFLIGHT_TEST_FLIGHT") == "1":
         conditions = resolve_launch(shot) if ballistics_enabled else None
         if conditions is not None:
-            trajectory = simulate(conditions)
+            site = None
+            try:
+                site = read_site()
+            except (ValueError, TypeError) as exc:
+                logger.warning("Using standard conditions due to invalid site: %s", exc)
+            axis_source = "assumed zero" if shot.spin_axis_deg is None else "path estimate"
+            inferred = impact_axis(shot)
+            if inferred is not None and shot.spin_axis_deg is None:
+                conditions = replace(conditions, spin_axis_deg=inferred)
+                axis_source = "experimental impact plane"
+            trajectory = simulate(conditions, **(site.parameters() if site else {}))
+            shot.outdoor = flight_report(shot, conditions, trajectory, site, axis_source)
             shot.carry_spin_adjusted = trajectory.carry_yards
             logger.info(
                 "[SERVER] Ballistic carry: %.0f yds (spin: %.0f rpm, source: %s)",

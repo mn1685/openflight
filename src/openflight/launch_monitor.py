@@ -301,6 +301,8 @@ class Shot:
         compare=False,
     )
     spin_axis_deg: Optional[float] = None  # Spin axis tilt: 0=backspin, +right(fade), -left(draw)
+    outdoor: Optional[dict] = None
+    club_trace: Optional[dict] = None
     inclinometer: Optional[dict] = None  # Stable enclosure orientation used for this shot
 
     @property
@@ -335,6 +337,8 @@ class Shot:
     @property
     def estimated_carry_yards(self) -> float:
         """Estimated carry distance based on ball speed, club type, and launch angle."""
+        if self.outdoor is not None and self.carry_spin_adjusted is not None:
+            return self.carry_spin_adjusted
         base = estimate_carry_distance(self.ball_speed_mph, self.club)
         if self.launch_angle_vertical is not None:
             return adjust_carry_for_launch_angle(
@@ -391,6 +395,8 @@ class Shot:
     def to_dict(self) -> dict:
         """Return the canonical, unrounded representation of this shot."""
         return {
+            **({"outdoor": self.outdoor} if self.outdoor is not None else {}),
+            **({"club_trace": self.club_trace} if self.club_trace is not None else {}),
             "shot_number": self.shot_number,
             "ball_speed_mph": self.ball_speed_mph,
             "ball_speed_raw_mph": self.ball_speed_raw_mph,
