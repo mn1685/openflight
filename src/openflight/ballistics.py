@@ -115,6 +115,7 @@ class Trajectory:
     flight_time_s: float
     landing_speed_mph: float
     landing_angle_deg: float
+    landed: bool = True
 
     @property
     def total_yards(self) -> float:
@@ -136,7 +137,15 @@ def resolve_launch(shot: Shot) -> Optional[LaunchConditions]:
     when confidence >= SPIN_CONFIDENCE_HIGH; otherwise a club-typical value
     is substituted and `spin_source` is set to "club_typical".
     """
-    if shot.launch_angle_vertical is None:
+    if shot.launch_angle_vertical is None or not all(
+        math.isfinite(v)
+        for v in (
+            shot.ball_speed_mph,
+            shot.launch_angle_vertical,
+            shot.launch_angle_horizontal or 0,
+            shot.spin_axis_deg or 0,
+        )
+    ):
         return None
 
     use_measured = (
@@ -144,7 +153,7 @@ def resolve_launch(shot: Shot) -> Optional[LaunchConditions]:
         and math.isfinite(shot.spin_rpm)
         and shot.spin_rpm >= 0
         and shot.spin_confidence is not None
-        and shot.spin_confidence >= SPIN_CONFIDENCE_HIGH
+        and SPIN_CONFIDENCE_HIGH <= shot.spin_confidence <= 1.0
     )
     if use_measured:
         spin_rpm = float(shot.spin_rpm)
@@ -413,7 +422,7 @@ def simulate(
             )
             last_sample_t = t
 
-    # Flight did not terminate — return current state as best-effort
+    # Preserve the partial result for diagnostics without declaring a landing.
     fx, fy, fz, fvx, fvy, fvz = state
     v_final = math.sqrt(fvx * fvx + fvy * fvy + fvz * fvz)
     landing_angle = math.degrees(math.atan2(-fvz, math.sqrt(fvx * fvx + fvy * fvy)))
@@ -424,5 +433,6 @@ def simulate(
         lateral_yards=fy * M_TO_YD,
         flight_time_s=t,
         landing_speed_mph=v_final * MPS_TO_MPH,
+        landed=False,
         landing_angle_deg=landing_angle,
     )

@@ -102,7 +102,7 @@ def flight_report(
 
     def range_test(**changes):
         test = simulate(replace(launch, **changes), dt=0.01, **params)
-        return [round(test.carry_yards, 2), round(test.lateral_yards, 2)]
+        return [round(test.carry_yards, 2), round(test.lateral_yards, 2)] if test.landed else None
 
     changes = [range_test(spin_axis_deg=launch.spin_axis_deg + d) for d in (-5, 5)]
     scenarios = {

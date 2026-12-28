@@ -83,9 +83,10 @@ export function FlightView({ shot }: { shot: Shot }) {
               : 'Assumes calm air, standard density and level ground.'}
           </p>
           <h3>How spin tilt affects landing</h3>
-          {report.axis_minus_plus_5_yards.map(([x, y], i) => (
+          {report.axis_minus_plus_5_yards.map((point, i) => (
             <p key={i}>
-              {i ? '+5°' : '−5°'} · {distance(x)} forward · {lateral(y)}
+              {i ? '+5°' : '−5°'} ·{' '}
+              {point ? `${distance(point[0])} forward · ${lateral(point[1])}` : 'Landing unresolved'}
             </p>
           ))}
           <details>
@@ -93,9 +94,10 @@ export function FlightView({ shot }: { shot: Shot }) {
             {Object.entries(report.sensitivity_yd ?? {}).map(([label, results]) => (
               <div key={label}>
                 <strong>{label}</strong>
-                {results.map(([x, y], i) => (
+                {results.map((point, i) => (
                   <p key={i}>
-                    {i ? 'Higher' : 'Lower'} · {distance(x)} forward · {lateral(y)}
+                    {i ? 'Higher' : 'Lower'} ·{' '}
+                    {point ? `${distance(point[0])} forward · ${lateral(point[1])}` : 'Landing unresolved'}
                   </p>
                 ))}
               </div>

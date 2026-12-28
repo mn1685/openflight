@@ -180,3 +180,30 @@ def test_radar_approach_stops_at_last_sample():
     assert (t, x) == (-3, -120) and y > 0 and z > 0 and 0 < q < 1
     result.attack_angle_status = "candidate_noisy_fit"
     assert radar_approach(result, evidence) is None
+
+
+def test_unreliable_angle_cannot_promote_calculated_spin():
+    from openflight.server import _apply_calculated_spin
+
+    shot = Shot(
+        130,
+        datetime.now(),
+        launch_angle_vertical=20,
+        launch_angle_vertical_source="radar",
+        launch_angle_vertical_confidence=0.55,
+        spin_rpm=4000,
+    )
+    assert _apply_calculated_spin(shot)
+    assert shot.spin_rpm_measured == 4000
+    assert shot.spin_confidence == 0.55
+    assert resolve_launch(shot).spin_source == "club_typical"
+    assert resolve_launch(replace(shot, launch_angle_horizontal=float("nan"))) is None
+
+
+def test_incomplete_flight_is_not_a_landing(monkeypatch):
+    from openflight import ballistics
+
+    monkeypatch.setattr(ballistics, "MAX_FLIGHT_SECONDS", 0.1)
+    launch = LaunchConditions(135, 17, 0, 6400, 0, "measured")
+    result = simulate(launch)
+    assert not result.landed

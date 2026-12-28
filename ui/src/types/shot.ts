@@ -23,8 +23,8 @@ export interface Shot {
     horizontal_source: string;
     vertical_source: string;
     xyz_yd: [number, number, number][];
-    sensitivity_yd?: Record<string, [number, number][]>;
-    axis_minus_plus_5_yards: [number, number][];
+    sensitivity_yd?: Record<string, ([number, number] | null)[]>;
+    axis_minus_plus_5_yards: ([number, number] | null)[];
     time_s: number;
     apex_yd: number;
     descent_deg: number;

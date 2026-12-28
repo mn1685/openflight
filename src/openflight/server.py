@@ -2855,7 +2855,17 @@ def _apply_calculated_spin(shot: Shot) -> bool:
         return False
     shot.spin_rpm_measured = shot.spin_rpm
     shot.spin_rpm = spin_calc
-    shot.spin_confidence = SPIN_CONFIDENCE_HIGH
+    # A derived RPM cannot be more trustworthy than the measured launch.
+    # Leave the estimate available for replay, but use the club reference
+    # for flight when angle agreement fails the normal confidence gate.
+    confidence = shot.launch_angle_vertical_confidence
+    shot.spin_confidence = (
+        SPIN_CONFIDENCE_HIGH
+        if confidence is None
+        else min(SPIN_CONFIDENCE_HIGH, confidence)
+        if 0 <= confidence <= 1
+        else 0.0
+    )
     shot.spin_source = "calculated"
     shot.spin_rejection_reason = None
     logger.info(
@@ -3858,6 +3868,7 @@ def _finalize_shot_detected(
     # that writes carry_spin_adjusted for a live shot.
     if shot.mode != "mock" or os.getenv("OPENFLIGHT_TEST_FLIGHT") == "1":
         conditions = resolve_launch(shot) if ballistics_enabled else None
+        trajectory = None
         if conditions is not None:
             site = None
             try:
@@ -3870,6 +3881,7 @@ def _finalize_shot_detected(
                 conditions = replace(conditions, spin_axis_deg=inferred)
                 axis_source = "experimental impact plane"
             trajectory = simulate(conditions, **(site.parameters() if site else {}))
+        if conditions is not None and trajectory is not None and trajectory.landed:
             shot.outdoor = flight_report(shot, conditions, trajectory, site, axis_source)
             shot.carry_spin_adjusted = trajectory.carry_yards
             logger.info(
@@ -3896,7 +3908,9 @@ def _finalize_shot_detected(
                 shot.club,
                 club_speed_mph=shot.club_speed_mph,
             )
-            reason = "ballistics disabled" if not ballistics_enabled else "no launch angle"
+            reason = (
+                "ballistics disabled" if not ballistics_enabled else "unavailable launch or landing"
+            )
             logger.info(
                 "[SERVER] Table carry (%s): %.0f yds (spin: %.0f rpm%s)",
                 reason,
