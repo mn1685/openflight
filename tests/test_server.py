@@ -1489,26 +1489,54 @@ class TestShotToDict:
 
     @pytest.mark.parametrize(
         "speed,loft,depth,heading,expected",
-        [(134, 18.2, "iwr_range", 1, 1), (125.2, 16.7, "iwr_range", 1, 1),
-         (134, 18.2, "camera_size", 1, 0), (134, 18.2, "iwr_range", 8, 0)],
+        [
+            (134, 18.2, "iwr_range", 1, 1),
+            (125.2, 16.7, "iwr_range", 1, 1),
+            (134, 18.2, "camera_size", 1, 0),
+            (134, 18.2, "iwr_range", 8, 0),
+        ],
     )
-    def test_outside_centroid_envelope(self, monkeypatch, tmp_path, speed, loft, depth, heading, expected):
+    def test_outside_centroid_envelope(
+        self, monkeypatch, tmp_path, speed, loft, depth, heading, expected
+    ):
         import numpy as np
         from openflight.camera import ball_flight
 
         calibration = SimpleNamespace(tee_range_m=2.2, radar_height_m=0.04, tee_ball_height_m=0.02)
-        monkeypatch.setattr(server_module, "iwr6843_runtime", SimpleNamespace(calibration=calibration))
-        monkeypatch.setattr(server_module, "camera_capture_config",
-                            dict(shot_analysis_enabled=True, mount_height_m=0.09, width=640, height=400))
-        np.savez(tmp_path / "frames.npz", frames=np.zeros((8, 4, 4), dtype=np.uint8),
-                 host_timestamp_ns=np.arange(8, dtype=np.int64), trigger_host_timestamp_ns=np.int64(3))
-        shot = Shot(speed, datetime.now(), launch_angle_vertical=loft,
-                    launch_angle_vertical_source="radar", launch_angle_vertical_confidence=0.85,
-                    iwr6843_horizontal_deg=0, iwr6843_horizontal_confidence=0.8,
-                    iwr6843_ball_range_evidence=object())
-        alternative = ball_flight.CameraBallEstimate("accepted", confidence_tier="high",
-            horizontal_deg=heading, vertical_deg=loft, depth_source=depth)
-        monkeypatch.setattr(ball_flight, "estimate_camera_ball_flight", lambda *a, **kw: alternative)
+        monkeypatch.setattr(
+            server_module, "iwr6843_runtime", SimpleNamespace(calibration=calibration)
+        )
+        monkeypatch.setattr(
+            server_module,
+            "camera_capture_config",
+            dict(shot_analysis_enabled=True, mount_height_m=0.09, width=640, height=400),
+        )
+        np.savez(
+            tmp_path / "frames.npz",
+            frames=np.zeros((8, 4, 4), dtype=np.uint8),
+            host_timestamp_ns=np.arange(8, dtype=np.int64),
+            trigger_host_timestamp_ns=np.int64(3),
+        )
+        shot = Shot(
+            speed,
+            datetime.now(),
+            launch_angle_vertical=loft,
+            launch_angle_vertical_source="radar",
+            launch_angle_vertical_confidence=0.85,
+            iwr6843_horizontal_deg=0,
+            iwr6843_horizontal_confidence=0.8,
+            iwr6843_ball_range_evidence=object(),
+        )
+        alternative = ball_flight.CameraBallEstimate(
+            "accepted",
+            confidence_tier="high",
+            horizontal_deg=heading,
+            vertical_deg=loft,
+            depth_source=depth,
+        )
+        monkeypatch.setattr(
+            ball_flight, "estimate_camera_ball_flight", lambda *a, **kw: alternative
+        )
         server_module._fuse_camera_ball_flight(shot, SimpleNamespace(valid=True, path=tmp_path))
         assert shot.launch_angle_horizontal == expected
 

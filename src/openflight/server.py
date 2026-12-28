@@ -950,6 +950,11 @@ def _kld7_angle_log_payload(
 def _session_start_config() -> dict:
     """Return hardware configuration recorded at session start."""
     config = radar_config.copy()
+    config["outdoor"] = {
+        "ball": os.getenv("OPENFLIGHT_BALL", "unspecified")[:80],
+        "calculated_spin": calculated_spin_enabled,
+        "speed_correction": ball_speed_correction_enabled,
+    }
     config["iwr6843"] = dict(iwr6843_runtime_config)
     config["camera_capture"] = dict(camera_capture_config)
     config["inclinometer"] = dict(inclinometer_runtime_config)
@@ -5251,6 +5256,11 @@ def main():
         help="Mirror saved frames left-to-right after mount rotation.",
     )
     parser.add_argument(
+        "--save-iwr-dumps",
+        action="store_true",
+        help="Save local IWR raw dumps for replay independently of debug mode.",
+    )
+    parser.add_argument(
         "--session-location",
         "-l",
         default="range",
@@ -5616,6 +5626,8 @@ def main():
         parser.error("--iwr6843 and horizontal --kld7 cannot both own club path")
     if args.inclinometer and not args.iwr6843:
         parser.error("--inclinometer requires --iwr6843")
+    if args.save_iwr_dumps and (not args.iwr6843 or args.no_logging):
+        parser.error("--save-iwr-dumps requires --iwr6843 and session logging")
     if args.iwr6843 and args.mock:
         parser.error("--iwr6843 cannot be used with --mock")
     if args.camera_shot_analysis and args.mock:
@@ -5833,7 +5845,7 @@ def main():
             azimuth_offset_deg=args.iwr6843_azimuth_offset_deg,
             horizontal_phase_reference_rad=args.iwr6843_horizontal_phase_reference_rad,
             # Raw cloud uploads need the dumps on disk to send them.
-            save_dumps=args.debug or _cloud_raw_uploads_enabled(),
+            save_dumps=args.save_iwr_dumps or args.debug or _cloud_raw_uploads_enabled(),
         ):
             calibration = iwr6843_runtime.calibration
             ball_speed_correction_distance_ft = args.iwr6843_tee_m * 3.28084
