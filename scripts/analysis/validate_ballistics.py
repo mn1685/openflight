@@ -263,19 +263,6 @@ def load_comparison(path: Path, session: Optional[str] = None) -> List[Compariso
     return rows
 
 
-def _spin_axis_lookup(tm_shots: List[TMShot]) -> Dict[Tuple[str, float, float], float]:
-    """Build (club, ball_speed_rounded, launch_v_rounded) -> spin_axis_deg
-    so comparison rows (which may lack spin_axis) can borrow TM's axis."""
-    out: Dict[Tuple[str, float, float], float] = {}
-    for s in tm_shots:
-        if s.spin_axis_deg is None or s.ball_speed_mph is None or s.launch_v_deg is None:
-            continue
-        club = _normalize_club(s.club_raw)
-        key = (club, round(s.ball_speed_mph, 1), round(s.launch_v_deg, 1))
-        out.setdefault(key, s.spin_axis_deg)
-    return out
-
-
 @dataclass
 class ValidationRow:
     """One row of the per-shot validation CSV."""
@@ -368,7 +355,6 @@ def _resolve_of_spin(
 
 def validate_of_inputs(
     comp_rows: List[ComparisonRow],
-    spin_axis_lookup: Dict[Tuple[str, float, float], float],
     air_density: float = TM_FLAT_AIR_DENSITY,
 ) -> List[ValidationRow]:
     """Run the model on OpenFlight inputs and compare to TrackMan's
@@ -383,17 +369,7 @@ def validate_of_inputs(
             continue
         club_enum = _club_type(row.club_raw)
         spin_rpm, spin_source = _resolve_of_spin(row, club_enum)
-        # OF doesn't measure spin axis. Borrow TM's axis when we can
-        # match the shot; otherwise assume pure backspin (axis = 0).
         spin_axis = 0.0
-        if row.ball_speed_tm is not None and row.launch_v_tm is not None:
-            key = (
-                _normalize_club(row.club_raw),
-                round(row.ball_speed_tm, 1),
-                round(row.launch_v_tm, 1),
-            )
-            if key in spin_axis_lookup:
-                spin_axis = spin_axis_lookup[key]
         launch_h = row.launch_h_of if row.launch_h_of is not None else 0.0
         conditions = LaunchConditions(
             ball_speed_mph=row.ball_speed_of,
@@ -603,8 +579,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                         help="Paired OF/TM CSV(s) from compare_trackman.py "
                              "(used for OF-inputs validation). When passing "
                              "multiple, count must match --trackman and "
-                             "files are paired by position so the spin-axis "
-                             "lookup uses the matching session's TM data.")
+                             "files are paired by position.")
     parser.add_argument("--session-label", required=False, type=str, nargs="+",
                         help="Optional explicit labels (one per --trackman). "
                              "Default = filename stem with prefixes trimmed.")
@@ -645,12 +620,12 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     # Load all TM shots and all comparison rows, tagged with session.
     all_tm_shots: List[TMShot] = []
-    per_session_tm: List[List[TMShot]] = []  # for per-session axis lookup
+
     for path, label in zip(args.trackman, labels):
         shots = load_trackman(path, session=label)
         print(f"Loaded {len(shots)} TM shots from {path.name} [{label}]")
         all_tm_shots.extend(shots)
-        per_session_tm.append(shots)
+
 
     # --- TM inputs ---
     tm_rows = validate_tm_inputs(all_tm_shots, air_density=args.air_density)
@@ -669,14 +644,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     of_rows: List[ValidationRow] = []
     if args.comparison:
         all_comp_rows: List[ComparisonRow] = []
-        for comp_path, label, tm_subset in zip(args.comparison, labels, per_session_tm):
+        for comp_path, label in zip(args.comparison, labels):
             comp = load_comparison(comp_path, session=label)
             print(f"Loaded {len(comp)} paired rows from {comp_path.name} [{label}]")
-            # Build axis lookup from this session's TM data — keeps the
-            # mapping unambiguous when different sessions share ball speeds.
-            axis_lookup = _spin_axis_lookup(tm_subset)
             of_rows.extend(validate_of_inputs(
-                comp, axis_lookup, air_density=args.air_density,
+                comp, air_density=args.air_density,
             ))
             all_comp_rows.extend(comp)
         write_per_shot_csv(of_rows, args.output_dir / "validation_of_inputs.csv")
