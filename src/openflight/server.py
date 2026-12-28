@@ -3871,13 +3871,13 @@ def _finalize_shot_detected(
     if shot.mode != "mock" or os.getenv("OPENFLIGHT_TEST_FLIGHT") == "1":
         conditions = resolve_launch(shot) if ballistics_enabled else None
         trajectory = None
+        site = None
+        axis_source = "assumed zero" if shot.spin_axis_deg is None else "path estimate"
         if conditions is not None:
-            site = None
             try:
                 site = read_site()
             except (ValueError, TypeError) as exc:
                 logger.warning("Using standard conditions due to invalid site: %s", exc)
-            axis_source = "assumed zero" if shot.spin_axis_deg is None else "path estimate"
             inferred = impact_axis(shot)
             if inferred is not None and shot.spin_axis_deg is None:
                 conditions = replace(conditions, spin_axis_deg=inferred)
