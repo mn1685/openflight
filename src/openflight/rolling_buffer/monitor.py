@@ -396,7 +396,9 @@ class RollingBufferMonitor:
             diagnostic_callback=callbacks[2],
             processing_callback=callbacks[3],
         )
-        logger.warning("[MONITOR] Manual OPS reinitialisation commands completed; trigger not yet verified")
+        logger.warning(
+            "[MONITOR] Manual OPS reinitialisation commands completed; trigger not yet verified"
+        )
 
     def _notify_processing(self, state: str) -> None:
         """Report shot-processing lifecycle without letting UI errors break capture."""
