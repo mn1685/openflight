@@ -34,7 +34,7 @@ class FakeRuntime:
         return {
             "running": self._running,
             "pid": os.getpid(),
-            "affinity": sorted(os.sched_getaffinity(0)),
+            "affinity": sorted(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else None,
         }
 
     def vertical_crop_status(self):

@@ -336,7 +336,7 @@ class CameraCaptureProcess:  # pylint: disable=too-many-instance-attributes
         return self._cores
 
     def _usable_cores(self) -> frozenset[int] | None:
-        if self._cpu_cores is None:
+        if self._cpu_cores is None or not hasattr(os, "sched_getaffinity"):
             return None
         available = os.sched_getaffinity(0)
         if not self._cpu_cores <= available or not available - self._cpu_cores:

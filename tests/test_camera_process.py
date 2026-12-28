@@ -76,6 +76,7 @@ def test_child_errors_keep_their_type(camera):
     assert camera.status()["running"] is True  # the child survives a failed command
 
 
+@pytest.mark.skipif(not hasattr(os, "sched_getaffinity"), reason="Linux CPU affinity")
 def test_child_is_pinned_to_its_core(tmp_path):
     core = max(os.sched_getaffinity(0))
     proc = _process(tmp_path, core=core)
@@ -160,6 +161,7 @@ def test_stop_ends_the_child(tmp_path):
         os.kill(pid, 0)
 
 
+@pytest.mark.skipif(not hasattr(os, "sched_getaffinity"), reason="Linux CPU affinity")
 def test_child_is_pinned_to_a_set_of_cores(tmp_path):
     available = sorted(os.sched_getaffinity(0))
     if len(available) < 3:
