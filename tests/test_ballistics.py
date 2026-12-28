@@ -266,15 +266,15 @@ class TestAeroCoefficientSafeguards:
         )
 
 
-def _reference_rk4_step(state, omega, axis, air_density, dt):
-    """The generator-expression RK4 step that _rk4_step replaced (kept for equality)."""
-    k1 = _derivatives(state, omega, axis, air_density)
+def _reference_rk4_step(state, omega, axis, air_density, dt, wind):
+    """Independent tuple implementation with spin evaluated at each stage."""
+    k1 = _derivatives(state, omega, axis, air_density, wind)
     s2 = tuple(state[i] + 0.5 * dt * k1[i] for i in range(6))
-    k2 = _derivatives(s2, omega, axis, air_density)
+    k2 = _derivatives(s2, omega * math.exp(-SPIN_DECAY_RATE * 0.5 * dt), axis, air_density, wind)
     s3 = tuple(state[i] + 0.5 * dt * k2[i] for i in range(6))
-    k3 = _derivatives(s3, omega, axis, air_density)
+    k3 = _derivatives(s3, omega * math.exp(-SPIN_DECAY_RATE * 0.5 * dt), axis, air_density, wind)
     s4 = tuple(state[i] + dt * k3[i] for i in range(6))
-    k4 = _derivatives(s4, omega, axis, air_density)
+    k4 = _derivatives(s4, omega * math.exp(-SPIN_DECAY_RATE * 1.0 * dt), axis, air_density, wind)
     return tuple(state[i] + (dt / 6.0) * (k1[i] + 2 * k2[i] + 2 * k3[i] + k4[i]) for i in range(6))
 
 

@@ -35,7 +35,7 @@ M_TO_YD = 1.09361
 # the rules rather than by a guess at the specific ball in play.
 BALL_MASS_KG = 0.04593
 BALL_RADIUS_M = 0.02135
-BALL_AREA_M2 = math.pi * BALL_RADIUS_M ** 2
+BALL_AREA_M2 = math.pi * BALL_RADIUS_M**2
 AIR_DENSITY_STD = 1.225  # kg/m³ at sea level, 15 °C ISA
 
 # Cd = CD_POLY[0] + CD_POLY[1]*Sp + CD_POLY[2]*Sp^2
@@ -93,7 +93,7 @@ class LaunchConditions:
     launch_angle_h: float
     spin_rpm: float
     spin_axis_deg: float
-    spin_source: Literal["measured", "club_typical"]
+    spin_source: Literal["measured", "calculated", "club_typical"]
 
 
 @dataclass
@@ -141,16 +141,18 @@ def resolve_launch(shot: Shot) -> Optional[LaunchConditions]:
 
     use_measured = (
         shot.spin_rpm is not None
+        and math.isfinite(shot.spin_rpm)
+        and shot.spin_rpm >= 0
         and shot.spin_confidence is not None
         and shot.spin_confidence >= SPIN_CONFIDENCE_HIGH
     )
     if use_measured:
         spin_rpm = float(shot.spin_rpm)
-        source: Literal["measured", "club_typical"] = "measured"
-    else:
-        spin_rpm = CLUB_TYPICAL_SPIN_RPM.get(
-            shot.club, CLUB_TYPICAL_SPIN_RPM[ClubType.UNKNOWN]
+        source: Literal["measured", "calculated", "club_typical"] = (
+            "calculated" if shot.spin_source == "calculated" else "measured"
         )
+    else:
+        spin_rpm = CLUB_TYPICAL_SPIN_RPM.get(shot.club, CLUB_TYPICAL_SPIN_RPM[ClubType.UNKNOWN])
         source = "club_typical"
 
     return LaunchConditions(
@@ -182,15 +184,17 @@ def _derivatives(
     omega: float,
     axis: tuple,
     air_density: float,
+    wind: tuple[float, float] = (0.0, 0.0),
 ) -> tuple:
     """d/dt of (x, y, z, vx, vy, vz) under gravity + drag + Magnus."""
-    _, _, _, vx, vy, vz = state
+    # Integrate ground velocity, but evaluate both forces in the air frame.
+    vx, vy, vz = state[3] - wind[0], state[4] - wind[1], state[5]
     v = math.sqrt(vx * vx + vy * vy + vz * vz)
     # At v ≈ 0 both drag and Magnus vanish (F ∝ v²) and division below
     # would be unsafe. Should only happen at the instantaneous apex of a
     # pathological straight-up launch.
     if v < 1e-6:
-        return (vx, vy, vz, 0.0, 0.0, -GRAVITY)
+        return (state[3], state[4], vz, 0.0, 0.0, -GRAVITY)
 
     # Spin parameter Sp drives both Cd and Cl. Note ω is tracked separately
     # (not in the state tuple) because its decay is exponential, not an ODE
@@ -225,7 +229,7 @@ def _derivatives(
 
     az -= GRAVITY
 
-    return (vx, vy, vz, ax, ay, az)
+    return (state[3], state[4], vz, ax, ay, az)
 
 
 def _rk4_step(
@@ -234,12 +238,14 @@ def _rk4_step(
     axis: tuple,
     air_density: float,
     dt: float,
+    wind: tuple[float, float] = (0.0, 0.0),
 ) -> tuple:
     # Unrolled per component (no generator expressions); same operation order
     # as the tuple(...) form so results are bit-identical.
     half = 0.5 * dt
     x, y, z, vx, vy, vz = state
-    k1 = _derivatives(state, omega, axis, air_density)
+    mid_spin = omega * math.exp(-SPIN_DECAY_RATE * half)
+    k1 = _derivatives(state, omega, axis, air_density, wind)
     s2 = (
         x + half * k1[0],
         y + half * k1[1],
@@ -248,7 +254,7 @@ def _rk4_step(
         vy + half * k1[4],
         vz + half * k1[5],
     )
-    k2 = _derivatives(s2, omega, axis, air_density)
+    k2 = _derivatives(s2, mid_spin, axis, air_density, wind)
     s3 = (
         x + half * k2[0],
         y + half * k2[1],
@@ -257,7 +263,7 @@ def _rk4_step(
         vy + half * k2[4],
         vz + half * k2[5],
     )
-    k3 = _derivatives(s3, omega, axis, air_density)
+    k3 = _derivatives(s3, mid_spin, axis, air_density, wind)
     s4 = (
         x + dt * k3[0],
         y + dt * k3[1],
@@ -266,7 +272,7 @@ def _rk4_step(
         vy + dt * k3[4],
         vz + dt * k3[5],
     )
-    k4 = _derivatives(s4, omega, axis, air_density)
+    k4 = _derivatives(s4, omega * math.exp(-SPIN_DECAY_RATE * dt), axis, air_density, wind)
     w = dt / 6.0
     return (
         x + w * (k1[0] + 2 * k2[0] + 2 * k3[0] + k4[0]),
@@ -282,10 +288,33 @@ def simulate(
     conditions: LaunchConditions,
     air_density: float = AIR_DENSITY_STD,
     dt: float = DT_SECONDS,
+    *,
+    wind: tuple[float, float] = (0.0, 0.0),
+    grade: float = 0.0,
 ) -> Trajectory:
     """
-    Integrate flight from launch to first ground contact (z = 0).
+    Ground is the plane z = grade * x. Wind is (tail, right) in m/s.
     """
+    if (
+        not all(
+            math.isfinite(v)
+            for v in (
+                dt,
+                air_density,
+                *wind,
+                grade,
+                conditions.ball_speed_mph,
+                conditions.launch_angle_v,
+                conditions.launch_angle_h,
+                conditions.spin_axis_deg,
+                conditions.spin_rpm,
+            )
+        )
+        or not 1e-5 <= dt <= 0.1
+        or air_density < 0
+        or conditions.spin_rpm < 0
+    ):
+        raise ValueError("Invalid flight input or integration step")
     v0 = conditions.ball_speed_mph * MPH_TO_MPS
     la_v = math.radians(conditions.launch_angle_v)
     la_h = math.radians(conditions.launch_angle_h)
@@ -304,7 +333,13 @@ def simulate(
     # World-frame (not velocity-frame) definition, matching launch-monitor
     # and simulator conventions where spin axis is specified at launch.
     axis_rad = math.radians(conditions.spin_axis_deg)
-    axis = (0.0, -math.cos(axis_rad), math.sin(axis_rad))
+    # Rotate the backspin vector with the initial heading. Otherwise
+    # identical strikes sent left and right acquire spurious side force.
+    axis = (
+        math.sin(la_h) * math.cos(axis_rad),
+        -math.cos(la_h) * math.cos(axis_rad),
+        math.sin(axis_rad),
+    )
 
     # rpm → rad/s. Decays exponentially each step; see loop below.
     omega = conditions.spin_rpm * 2 * math.pi / 60.0
@@ -319,7 +354,7 @@ def simulate(
     last_sample_t = 0.0
 
     while t < MAX_FLIGHT_SECONDS:
-        new_state = _rk4_step(state, omega, axis, air_density, dt)
+        new_state = _rk4_step(state, omega, axis, air_density, dt, wind)
         t += dt
         omega *= math.exp(-SPIN_DECAY_RATE * dt)
 
@@ -331,23 +366,26 @@ def simulate(
         # is sufficient because dt (2 ms) is tiny relative to the timescale
         # of the descent — the state is effectively linear across one step
         # even though the full trajectory is not.
-        if z <= 0.0 and t > dt:
-            prev_z = state[2]
-            denom = prev_z - z
+        clearance = z - grade * new_state[0]
+        if clearance <= 0.0:
+            prev_z = state[2] - grade * state[0]
+            denom = prev_z - clearance
             frac = prev_z / denom if abs(denom) > 1e-9 else 0.0
             t_hit = (t - dt) + frac * dt
             final = tuple(state[i] + frac * (new_state[i] - state[i]) for i in range(6))
             fx, fy, fz, fvx, fvy, fvz = final
             v_final = math.sqrt(fvx * fvx + fvy * fvy + fvz * fvz)
-            landing_angle = math.degrees(
-                math.atan2(-fvz, math.sqrt(fvx * fvx + fvy * fvy))
+            landing_angle = math.degrees(math.atan2(-fvz, math.sqrt(fvx * fvx + fvy * fvy)))
+            points.append(
+                TrajectoryPoint(
+                    t_hit,
+                    fx * M_TO_YD,
+                    fy * M_TO_YD,
+                    fz * M_TO_YD,
+                    v_final * MPS_TO_MPH,
+                    conditions.spin_rpm * math.exp(-SPIN_DECAY_RATE * t_hit),
+                )
             )
-            points.append(TrajectoryPoint(
-                t_hit,
-                fx * M_TO_YD, fy * M_TO_YD, max(fz, 0.0) * M_TO_YD,
-                v_final * MPS_TO_MPH,
-                omega * 60 / (2 * math.pi),
-            ))
             return Trajectory(
                 points=points,
                 carry_yards=fx * M_TO_YD,
@@ -363,12 +401,16 @@ def simulate(
         if t - last_sample_t >= SAMPLE_INTERVAL_S:
             sx_, sy_, sz_, svx, svy, svz = state
             v = math.sqrt(svx * svx + svy * svy + svz * svz)
-            points.append(TrajectoryPoint(
-                t,
-                sx_ * M_TO_YD, sy_ * M_TO_YD, sz_ * M_TO_YD,
-                v * MPS_TO_MPH,
-                omega * 60 / (2 * math.pi),
-            ))
+            points.append(
+                TrajectoryPoint(
+                    t,
+                    sx_ * M_TO_YD,
+                    sy_ * M_TO_YD,
+                    sz_ * M_TO_YD,
+                    v * MPS_TO_MPH,
+                    omega * 60 / (2 * math.pi),
+                )
+            )
             last_sample_t = t
 
     # Flight did not terminate — return current state as best-effort
