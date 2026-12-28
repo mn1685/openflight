@@ -35,15 +35,16 @@ class Site:
                 raise ValueError("Invalid outdoor weather or grade")
 
     def parameters(self):
+        """Convert local weather and surface grade into SI solver arguments."""
         # Magnus saturation pressure in Pa, then ideal gas partial densities.
         temp = self.temperature_c
         vapor = 6.112 * self.humidity_pct * math.exp(17.62 * temp / (243.12 + temp))
         rho = ((100 * self.pressure_hpa - vapor) / 287.05 + vapor / 461.5) / (273.15 + temp)
-        return dict(
-            air_density=rho,
-            wind=(self.tail_mph * MPH_TO_MPS, self.right_mph * MPH_TO_MPS),
-            grade=self.grade_pct / 100,
-        )
+        return {
+            "air_density": rho,
+            "wind": (self.tail_mph * MPH_TO_MPS, self.right_mph * MPH_TO_MPS),
+            "grade": self.grade_pct / 100,
+        }
 
 
 def read_site():
@@ -56,10 +57,12 @@ def read_site():
 
 def impact_axis(shot: Shot) -> float | None:
     """Centered strike hypothesis. Club velocity cross ball velocity sets the spin plane."""
+    if shot.experimental_club_path_status != "accepted" or not shot.club_trace:
+        return None
     if (
         shot.experimental_fused_attack_angle_confidence != "high"
         or shot.experimental_fused_club_path_confidence != "high"
-        or shot.launch_angle_horizontal_source in (None, "estimated")
+        or shot.launch_angle_horizontal_source not in ("radar", "camera_assisted_experimental")
         or shot.launch_angle_vertical_source not in ("radar", "camera")
         or (shot.launch_angle_horizontal_confidence or 0) < 0.7
         or (shot.launch_angle_vertical_confidence or 0) < 0.7

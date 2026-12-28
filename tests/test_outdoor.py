@@ -60,6 +60,7 @@ def test_camera_iwr_trace_and_dropout():
     trace = impact_trace(pairs, times, math.sqrt(1613) / 0.44704)
     assert trace["samples"][0][:4] == pytest.approx([-10, -400, 20, 30], abs=0.01)
     assert trace["samples"][-1][4] <= 0.4
+    assert trace["frame_checks"] >= 2
     assert trace["path_deg"] == -2.86
     assert trace["attack_deg"] == -4.28
     pairs[(-2, 1)] = replace(pair, speed_ratio_ops=1.9)
@@ -76,6 +77,8 @@ def test_axis_requires_reliable_geometry():
         launch_angle_vertical_source="radar",
         launch_angle_horizontal_confidence=0.8,
         launch_angle_vertical_confidence=0.8,
+        experimental_club_path_status="accepted",
+        club_trace={"source": "OV9281 + IWR + OPS fit"},
         experimental_fused_club_path_deg=-1,
         experimental_fused_attack_angle_deg=-4,
         experimental_fused_attack_angle_confidence="high",

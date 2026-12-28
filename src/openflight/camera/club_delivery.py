@@ -886,6 +886,8 @@ def impact_trace(pairs, times_ms, ops_mph):
     Report positions only at supported frame times, relative to estimated contact.
     The IWR depth track is extrapolated beyond impact, so cap that section's score.
     """
+    if not ops_mph or not math.isfinite(ops_mph) or ops_mph <= 0:
+        return None
     rows = []
     for (first, last), pair in pairs.items():
         start, end = times_ms[first], times_ms[last]
@@ -914,7 +916,7 @@ def impact_trace(pairs, times_ms, ops_mph):
     if len(rows) < 3 or not any(a < 0 < b for a, b, *_ in rows):
         return None
     mids = np.array([(a + b) / 2 for a, b, *_ in rows])
-    if np.ptp(mids) < 1 or not math.isfinite(ops_mph) or ops_mph <= 0:
+    if np.ptp(mids) < 1:
         return None
     velocities = np.stack([row[2] for row in rows])
     design = np.column_stack((np.ones_like(mids), mids))
@@ -923,11 +925,30 @@ def impact_trace(pairs, times_ms, ops_mph):
         design * weights[:, None], velocities * weights[:, None], rcond=None
     )[0]
     residual = np.linalg.norm(velocities - velocity - mids[:, None] * acceleration, axis=1)
-    error = float(np.max(residual) / np.linalg.norm(velocity))
-    if not error <= 0.2 or velocity[0] <= 0:
+    if velocity[0] <= 0:
         return None
+    error = float(np.max(residual) / np.linalg.norm(velocity))
+    if not math.isfinite(error) or error > 0.2:
+        return None
+    # Nearby pairs share frames. Drop every pair involving one frame at a
+    # time, then check the held-out velocity. This also tests the one pair
+    # straddling contact against an approach-only prediction.
+    times = {float(t) for row in rows for t in row[:2]}
+    checks = []
+    for timestamp in sorted(times):
+        keep = np.array([timestamp not in row[:2] for row in rows])
+        if keep.sum() < 2 or np.ptp(mids[keep]) < 1:
+            continue
+        fit = np.linalg.lstsq(
+            (design * weights[:, None])[keep], (velocities * weights[:, None])[keep], rcond=None
+        )[0]
+        held = velocities[~keep] - design[~keep] @ fit
+        checks.append(float(np.linalg.norm(held, axis=1).max() / np.linalg.norm(velocity)))
+    if not checks or max(checks) > 0.2:
+        return None
+    error = max(error, max(checks))
     samples = []
-    for t in sorted({0.0, *(float(t) for row in rows for t in row[:2])}):
+    for t in sorted(times | {0.0}):
         support = sum(a <= t <= b for a, b, *_ in rows)
         if not support:
             continue
@@ -935,13 +956,17 @@ def impact_trace(pairs, times_ms, ops_mph):
         xyz = t * (velocity + 0.5 * t * acceleration)
         if velocity[0] + t * acceleration[0] <= 0 or not np.isfinite(xyz).all():
             return None
-        score = min(0.4 if t > 0 else 0.9, support / 3 * (1 - error / 0.2))
+        score = min(
+            0.4 if t > 0 else 0.9, support / 3 * (1 - error / 0.2) * len(checks) / len(times)
+        )
         samples.append([round(t, 3), *xyz.round(2).tolist(), round(score, 2)])
     path, attack = _velocity_angles(velocity[[1, 2, 0]])
     if not _bounded_angles(path, attack):
         return None
     return {
         "source": "OV9281 + IWR + OPS fit",
+        "frame_checks": len(checks),
+        "worst_relative_error": round(error, 4),
         "samples": samples,
         "path_deg": round(path, 2),
         "attack_deg": round(attack, 2),
