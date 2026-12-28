@@ -112,3 +112,71 @@ def test_shot_round_trip(tmp_path):
     assert entry["outdoor"] == shot.to_dict()["outdoor"]
     replay = simulate(LaunchConditions(**entry["outdoor"]["launch"]))
     assert replay.carry_yards == pytest.approx(entry["outdoor"]["xyz_yd"][-1][0], abs=0.001)
+
+
+def test_local_archive_and_pair_scores(tmp_path):
+    import runpy
+    import zipfile
+    from pathlib import Path
+
+    tool = runpy.run_path(str(Path(__file__).parents[1] / "scripts/analysis/outdoor_session.py"))
+    log = tmp_path / "session.jsonl"
+    dump = tmp_path / "iwr.l3dump"
+    dump.write_bytes(b"raw")
+    entries = [
+        dict(
+            type="shot_detected",
+            shot_number=1,
+            club="8i",
+            ball_speed_mph=130,
+            launch_angle_horizontal_source="estimated",
+            launch_angle_horizontal=0,
+        ),
+        dict(type="iwr6843_capture", shot_number=1, capture_path=str(dump)),
+        dict(type="camera_capture", shot_number=1, capture_path=None),
+    ]
+    log.write_text("".join(json.dumps(row) + "\n" for row in entries))
+    output = tmp_path / "archive.zip"
+    with pytest.raises(ValueError, match="budget"):
+        tool["bundle"](log, output, 0)
+    assert tool["bundle"](log, output, 1)["missing"] == [[1, "camera_capture"]]
+    with zipfile.ZipFile(output) as zipped:
+        assert zipped.read("iwr.l3dump") == dump.read_bytes()
+        assert zipped.read(log.name) == log.read_bytes()
+    ref = tmp_path / "reference.csv"
+    ref.write_text("capture_id,club,ball_speed_mph,launch_angle_horizontal\n1,8i,128,2\n")
+    scores = tool["compare"](log, ref)["scores"]
+    assert len(scores) == 1 and scores[0]["bias"] == 2
+    ref.write_text(ref.read_text() + "1,8i,120,2\n")
+    with pytest.raises(ValueError, match="Duplicate"):
+        tool["compare"](log, ref)
+    log.write_text(json.dumps(dict(type="iwr6843_capture", capture_path="../other.l3dump")))
+    with pytest.raises(ValueError, match="outside"):
+        tool["bundle"](log, tmp_path / "other.zip", 1)
+
+
+def test_radar_approach_stops_at_last_sample():
+    from types import SimpleNamespace
+
+    from openflight.outdoor import radar_approach
+
+    evidence = SimpleNamespace(
+        impact_t_s=0.04,
+        track=SimpleNamespace(t_first=0.02, t_last=0.037),
+        geometry=SimpleNamespace(frame_period_s=0.003),
+    )
+    result = SimpleNamespace(
+        accepted=True,
+        path_deg=-2,
+        range_rate_ms=40,
+        attack_angle_status="candidate_available",
+        candidate_attack_angle_deg=-4,
+        attack_pre_frames=6,
+        attack_fit_rms_m=0.01,
+        confidence=0.8,
+    )
+    trace = radar_approach(result, evidence)
+    t, x, y, z, q = trace["samples"][-1]
+    assert (t, x) == (-3, -120) and y > 0 and z > 0 and 0 < q < 1
+    result.attack_angle_status = "candidate_noisy_fit"
+    assert radar_approach(result, evidence) is None
