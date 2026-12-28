@@ -79,6 +79,31 @@ def observed(event):
     return values
 
 
+def landing_difference(event, row):
+    """Replay both launches with identical air and ground to isolate launch errors."""
+    from openflight.ballistics import LaunchConditions, simulate
+    from openflight.outdoor import Site
+
+    report = event.get("outdoor")
+    fields = (
+        "ball_speed_mph",
+        "launch_angle_vertical",
+        "launch_angle_horizontal",
+        "spin_rpm",
+        "axis_deg",
+    )
+    if not report or not all(row.get(k) for k in fields):
+        return {}
+    params = Site(**report["site"]).parameters() if report.get("site") else {}
+    baseline = simulate(LaunchConditions(*(float(row[k]) for k in fields), "measured"), **params)
+    local = simulate(LaunchConditions(**report["launch"]), **params)
+    if not baseline.landed or not local.landed:
+        return {}
+    dx = local.carry_yards - baseline.carry_yards
+    dy = local.lateral_yards - baseline.lateral_yards
+    return {"forward_yd": dx, "right_yd": dy, "separation_yd": math.hypot(dx, dy)}
+
+
 def compare(log, reference):
     """Score only explicitly matched IDs. Positive error means OpenFlight is higher."""
     shots = {}
@@ -87,38 +112,65 @@ def compare(log, reference):
             key = event.get("capture_id") or str(event["shot_number"])
             if key in shots:
                 raise ValueError("Ambiguous session ID")
-            shots[key] = (event["club"], observed(event))
+            shots[key] = event
     seen = set()
     groups = {}
+    totals = {}
     with reference.open(encoding="utf-8-sig", newline="") as stream:
         for row in csv.DictReader(stream):
             key = row["capture_id"]
+            club = row["club"]
+            counts = totals.setdefault(club, {"reference": 0, "paired": 0, "speed_and_angles": 0})
+            counts["reference"] += 1
+            if not key:
+                continue
             if key in seen or key not in shots:
                 raise ValueError(f"Duplicate or unknown ID {key}")
             seen.add(key)
-            club, values = shots[key]
-            if row["club"] != club:
+            event = shots[key]
+            values = observed(event)
+            if event["club"] != club:
                 raise ValueError(f"Club mismatch at {key}")
+            counts["paired"] += 1
+            if all(
+                values.get(k) is not None
+                for k in ("ball_speed_mph", "launch_angle_horizontal", "launch_angle_vertical")
+            ):
+                counts["speed_and_angles"] += 1
+            report = event.get("outdoor") or {}
+            spin = report.get("launch", {}).get("spin_source", "unknown")
+            trace = (event.get("club_trace") or {}).get("source", "unknown")
+            for metric, error in landing_difference(event, row).items():
+                groups.setdefault((club, metric, "modeled"), []).append(error)
             for metric, value in values.items():
                 if value is None or not row.get(metric):
                     continue
                 error = value - float(row[metric])
                 if not math.isfinite(error):
                     raise ValueError(f"Invalid value at {key}")
-                groups.setdefault((club, metric), []).append(error)
+                source = {
+                    "spin_rpm": spin,
+                    "backspin_rpm": spin,
+                    "axis_deg": report.get("axis_source"),
+                    "path_deg": trace,
+                    "attack_deg": trace,
+                }.get(metric, event.get(metric + "_source")) or "OPS"
+                groups.setdefault((club, metric, source), []).append(error)
     results = []
-    for (club, metric), errors in sorted(groups.items()):
+    for (club, metric, source), errors in sorted(groups.items()):
         results.append(
             dict(
                 club=club,
                 metric=metric,
+                source=source,
+                worst_abs=max(map(abs, errors)),
                 n=len(errors),
                 bias=statistics.mean(errors),
                 mae=statistics.mean(map(abs, errors)),
                 median_abs=statistics.median(map(abs, errors)),
             )
         )
-    return {"shots": len(shots), "paired": len(seen), "scores": results}
+    return {"shots": len(shots), "paired": len(seen), "coverage": totals, "scores": results}
 
 
 def main():

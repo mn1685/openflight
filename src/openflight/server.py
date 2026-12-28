@@ -3230,7 +3230,9 @@ def _fuse_camera_club_delivery(
                         else:
                             fused = estimate_chained_delivery(
                                 archive["frames"],
-                                archive["host_timestamp_ns"],
+                                # Club timing uses frame differences only. Prefer
+                                # OV9281 exposure timestamps over process wakeups.
+                                archive.get("sensor_timestamp_ns", archive["host_timestamp_ns"]),
                                 trigger_index=trigger_index,
                                 range_evidence=shot.iwr6843_club_range_evidence,
                                 geometry=CameraDeliveryGeometry(

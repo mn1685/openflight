@@ -1019,6 +1019,13 @@ def estimate_chained_delivery(
     impact_idx = _detect_impact_index(frames, ball, trigger_index=trigger_index)
     if impact_idx is None:
         return ChainedDelivery(status="rejected_no_impact", scene_p995=scene_p995)
+    # Do not let negative indexes wrap to follow-through frames or
+    # interpolate across a dropped frame in the contact interval.
+    if impact_idx < 4 or impact_idx + 1 >= len(frames):
+        return ChainedDelivery(status="rejected_invalid_timing")
+    intervals = np.diff(timestamps_ns)
+    if max(intervals[impact_idx - 4 : impact_idx + 1]) > 1.5 * np.median(intervals):
+        return ChainedDelivery(status="rejected_impact_frame_gap")
     impact_vs_trigger_ms = None
     timing_plausible = trigger_index is None and camera_quality_clean
     if trigger_index is not None:

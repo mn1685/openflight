@@ -207,3 +207,60 @@ def test_incomplete_flight_is_not_a_landing(monkeypatch):
     launch = LaunchConditions(135, 17, 0, 6400, 0, "measured")
     result = simulate(launch)
     assert not result.landed
+
+
+def test_pair_comparison_holds_weather_constant(tmp_path):
+    import runpy
+    from pathlib import Path
+
+    compare = runpy.run_path(
+        str(Path(__file__).parents[1] / "scripts/analysis/outdoor_session.py")
+    )["compare"]
+    log = tmp_path / "session.jsonl"
+    shot = Shot(
+        135,
+        datetime.now(),
+        launch_angle_vertical=17,
+        launch_angle_horizontal=0.4,
+        spin_rpm=6400,
+        spin_axis_deg=8,
+        spin_confidence=0.8,
+    )
+    launch = resolve_launch(shot)
+    site = Site(right_mph=12, grade_pct=-2)
+    shot.outdoor = flight_report(
+        shot, launch, simulate(launch, **site.parameters()), site, "path estimate"
+    )
+    log.write_text(
+        json.dumps({**shot.to_dict(), "type": "shot_detected", "club": "8i", "capture_id": "x/1"})
+    )
+    ref = tmp_path / "ref.csv"
+    ref.write_text(
+        "capture_id,club,ball_speed_mph,launch_angle_vertical,launch_angle_horizontal,spin_rpm,axis_deg\nx/1,8i,135,17,0.4,6400,8\n,8i,121,16,0.1,6500,1\n"
+    )
+    result = compare(log, ref)
+    assert result["coverage"]["8i"]["reference"] == 2 and result["paired"] == 1
+    assert next(row for row in result["scores"] if row["metric"] == "separation_yd")["mae"] == 0
+
+
+def test_contact_frame_gap(monkeypatch):
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from openflight.camera import club_delivery as club
+
+    frames = np.full((30, 32, 32), 160, dtype=np.uint8)
+    times = np.arange(30) * 3333333
+    times[21:] += 3333333
+    monkeypatch.setattr(club, "_detect_impact_index", lambda *a, **k: 20)
+    result = club.estimate_chained_delivery(
+        frames,
+        times,
+        trigger_index=20,
+        range_evidence=None,
+        geometry=None,
+        ops_club_speed_mph=80,
+        reference_ball=SimpleNamespace(x=16, y=16),
+    )
+    assert result.status == "rejected_impact_frame_gap"
