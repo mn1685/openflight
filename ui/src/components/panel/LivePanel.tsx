@@ -1,3 +1,4 @@
+import { FlightView } from './FlightView';
 import { useMemo, type ReactNode } from 'react';
 import type { Shot } from '../../types/shot';
 import { computeSwingSpeedStats, filterShotsByProfile } from '../../types/shot';
@@ -64,7 +65,23 @@ export function LivePanel({
     metrics.length > 0,
     metrics.map((metric) => `${metric.value}:${metric.unit ?? ''}`).join('|')
   );
-  const header = <PanelHeader title={t('nav.live')} subtitle={profileName} club={clubLabel} actions={headerAction} />;
+  const header = (
+    <PanelHeader
+      title={t('nav.live')}
+      subtitle={profileName}
+      club={clubLabel}
+      actions={
+        displayedShot?.outdoor ? (
+          <>
+            <FlightView shot={displayedShot} />
+            {headerAction}
+          </>
+        ) : (
+          headerAction
+        )
+      }
+    />
+  );
 
   if (!selected) {
     return (

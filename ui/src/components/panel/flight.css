@@ -1,0 +1,71 @@
+.of-flight {
+  margin: auto;
+  width: min(94vw, 680px);
+  max-height: 90dvh;
+  padding: 0;
+  color: #f6faf7;
+  background: #101f22;
+  border: 1px solid #426066;
+  border-radius: 14px;
+  font: 0.9375rem/1.45 var(--font-body);
+  text-align: left;
+  white-space: normal;
+  overflow: auto;
+  touch-action: pan-y;
+}
+.of-flight::backdrop {
+  background: #031214c9;
+}
+.of-flight-head {
+  position: sticky;
+  top: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: #162c30;
+  padding: 10px 16px;
+}
+.of-flight section {
+  padding: 16px;
+}
+.of-flight h2 {
+  font-size: 1.3125rem;
+  color: #ffd665;
+}
+.of-flight h3 {
+  font-size: 1.0625rem;
+  margin-top: 18px;
+}
+.of-flight p,
+.of-flight small {
+  color: #c5d5d8;
+  margin: 6px 0;
+  overflow-wrap: anywhere;
+}
+.of-flight-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(225px, 100%), 1fr));
+  gap: 8px;
+  margin: 14px 0;
+}
+.of-flight figure {
+  padding: 9px;
+  background: #1b3438;
+  border-radius: 8px;
+  font-size: 0.8125rem;
+}
+.of-flight svg {
+  width: 100%;
+  display: block;
+}
+.of-flight table {
+  width: 100%;
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  margin-top: 10px;
+}
+.of-flight th {
+  color: #69e5c2;
+}

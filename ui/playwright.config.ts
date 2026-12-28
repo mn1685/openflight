@@ -16,6 +16,7 @@ function backendEnv(): { [key: string]: string } {
   for (const [key, value] of Object.entries(process.env)) {
     if (value !== undefined) env[key] = value;
   }
+  env.OPENFLIGHT_TEST_FLIGHT = '1';
   env[PROFILES_PATH_ENV] = E2E_PROFILES_PATH;
   return env;
 }

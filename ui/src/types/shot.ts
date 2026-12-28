@@ -10,6 +10,40 @@ export interface CameraReplay {
 }
 
 export interface Shot {
+  outdoor?: {
+    model: string;
+    launch: {
+      spin_rpm: number;
+      spin_source: string;
+      spin_axis_deg: number;
+      launch_angle_v: number;
+      launch_angle_h: number;
+    };
+    axis_source: string;
+    horizontal_source: string;
+    vertical_source: string;
+    xyz_yd: [number, number, number][];
+    sensitivity_yd?: Record<string, [number, number][]>;
+    axis_minus_plus_5_yards: [number, number][];
+    time_s: number;
+    apex_yd: number;
+    descent_deg: number;
+    landing_mph: number;
+    site: {
+      tail_mph: number;
+      right_mph: number;
+      grade_pct: number;
+      temperature_c: number;
+      pressure_hpa: number;
+      humidity_pct: number;
+    } | null;
+  };
+  club_trace?: {
+    source: string;
+    path_deg: number;
+    attack_deg: number;
+    samples: [number, number, number, number, number][];
+  };
   mode?: 'rolling-buffer' | 'mock' | 'swing-speed';
   shot_number?: number | null;
   ball_speed_mph: number;
