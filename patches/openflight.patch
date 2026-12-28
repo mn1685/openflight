@@ -1,0 +1,35 @@
+diff --git a/src/openflight/spin_estimate.py b/src/openflight/spin_estimate.py
+index d207b91..e3fa9c9 100644
+--- a/src/openflight/spin_estimate.py
++++ b/src/openflight/spin_estimate.py
+@@ -61,7 +61,7 @@ def calculated_spin_rpm(
+     """
+     if ball_speed_mph is None or launch_angle_deg is None:
+         return None
+-    if ball_speed_mph <= 0:
++    if not math.isfinite(ball_speed_mph) or ball_speed_mph <= 0:
+         return None
+     if not MIN_LAUNCH_ANGLE_DEG <= launch_angle_deg <= MAX_LAUNCH_ANGLE_DEG:
+         return None
+diff --git a/tests/test_spin_inputs.py b/tests/test_spin_inputs.py
+new file mode 100644
+index 0000000..805e3c1
+--- /dev/null
++++ b/tests/test_spin_inputs.py
+@@ -0,0 +1,16 @@
++"""Guard the spin estimator against invalid sensor data."""
++
++import unittest
++
++from openflight.spin_estimate import calculated_spin_rpm
++
++
++class SpinInputs(unittest.TestCase):
++    def test_invalid_readings(self):
++        for value in (float("nan"), float("inf"), -float("inf"), None):
++            with self.subTest(value=value):
++                self.assertIsNone(calculated_spin_rpm(value, 20))
++                self.assertIsNone(calculated_spin_rpm(120, value))
++
++    def test_reference_shot(self):
++        self.assertAlmostEqual(calculated_spin_rpm(134.38, 22.33), 7152.24412, places=4)
