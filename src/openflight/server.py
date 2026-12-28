@@ -3335,7 +3335,8 @@ def _fuse_camera_ball_flight(
                             image_width_px=int(camera_capture_config["width"]),
                             image_height_px=int(camera_capture_config["height"]),
                         )
-                        if camera_capture_config.get("shot_analysis_enabled", False):
+                        primary = camera_capture_config.get("shot_analysis_enabled", False)
+                        if primary:
                             estimate = estimate_horizontal_launch(
                                 archive["frames"],
                                 archive["host_timestamp_ns"],
@@ -3346,8 +3347,20 @@ def _fuse_camera_ball_flight(
                                 vertical_source=shot.launch_angle_vertical_source,
                                 reference_ball=reference_ball,
                             )
-                        else:
-                            estimate = estimate_camera_ball_flight(
+                        # Outside the centroid estimator's calibrated regime,
+                        # require independent range support and channel agreement.
+                        retry = (
+                            estimate.status
+                            in (
+                                "withheld_vertical_out_of_bounds",
+                                "withheld_ball_speed_out_of_bounds",
+                            )
+                            and shot.iwr6843_ball_range_evidence is not None
+                            and shot.launch_angle_vertical is not None
+                            and (shot.launch_angle_vertical_confidence or 0) >= 0.7
+                        )
+                        if not primary or retry:
+                            consensus = estimate_camera_ball_flight(
                                 archive["frames"],
                                 archive["host_timestamp_ns"],
                                 trigger_ns=trigger_ns,
@@ -3357,6 +3370,20 @@ def _fuse_camera_ball_flight(
                                 iwr_vertical_deg=shot.launch_angle_vertical,
                                 ball_tracker=camera_ball_flight_reference_tracker,
                             )
+                            if not primary or (
+                                consensus.confidence_tier == "high"
+                                and consensus.depth_source == "iwr_range"
+                                and consensus.vertical_deg is not None
+                                and abs(consensus.vertical_deg - shot.launch_angle_vertical) <= 3
+                                and consensus.horizontal_deg is not None
+                                and abs(consensus.horizontal_deg) <= 15
+                                and (
+                                    shot.iwr6843_horizontal_deg is None
+                                    or abs(consensus.horizontal_deg - shot.iwr6843_horizontal_deg)
+                                    <= 3
+                                )
+                            ):
+                                estimate = consensus
 
         decision = select_camera_assisted_horizontal(
             estimate,
